@@ -4,7 +4,16 @@ import { and, desc, eq, inArray, isNull, like, ne, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { joinUpdater, lastUpdated, updater } from '../common/audit.js';
 import { InjectDb, type Database } from '../db/drizzle.module.js';
-import { campaigns, contacts, leads, mailchimpRecipients, mailchimpSyncs, OPEN_LEAD_STATUSES, staffUsers } from '../db/schema/index.js';
+import {
+  campaignNotificationRecipients,
+  campaigns,
+  contacts,
+  leads,
+  mailchimpRecipients,
+  mailchimpSyncs,
+  OPEN_LEAD_STATUSES,
+  staffUsers,
+} from '../db/schema/index.js';
 import { withActingStaff, type Transaction } from '../db/with-staff.js';
 import { CampaignReportService } from './campaign-report.service.js';
 import { CampaignSyncService } from './campaign-sync.service.js';
@@ -67,8 +76,9 @@ export class CampaignsService {
 
   async update(id: number, input: UpdateCampaign) {
     const current = await this.get(id);
-    const changes = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
-    if (!Object.keys(changes).length) return current;
+    const { notificationEmails, ...campaignInput } = input;
+    const changes = Object.fromEntries(Object.entries(campaignInput).filter(([, v]) => v !== undefined));
+    if (!Object.keys(changes).length && notificationEmails === undefined) return current;
     await withActingStaff(this.db, async (tx) => {
       if (input.ownerId && input.ownerId !== current.owner.id) await assertOwner(tx, input.ownerId);
       if (input.slug && input.slug !== current.slug) await assertSlugFree(tx, input.slug, id);
@@ -81,7 +91,19 @@ export class CampaignsService {
         await tx.delete(mailchimpRecipients).where(eq(mailchimpRecipients.campaignId, id));
         await tx.delete(mailchimpSyncs).where(eq(mailchimpSyncs.campaignId, id));
       }
-      await tx.update(campaigns).set(changes).where(eq(campaigns.id, id));
+      if (notificationEmails !== undefined) {
+        await tx.delete(campaignNotificationRecipients).where(eq(campaignNotificationRecipients.campaignId, id));
+        if (notificationEmails.length) {
+          await tx
+            .insert(campaignNotificationRecipients)
+            .values(notificationEmails.map((email) => ({ campaignId: id, email })));
+        }
+      }
+      // Touching the campaign also records who changed notification recipients.
+      await tx
+        .update(campaigns)
+        .set(Object.keys(changes).length ? changes : { updatedAt: new Date() })
+        .where(eq(campaigns.id, id));
     });
     // a newly linked email: bring in its recipients straight away, in the background
     if (input.mailchimpCampaignId && input.mailchimpCampaignId !== current.mailchimpCampaignId) {
@@ -106,6 +128,12 @@ export class CampaignsService {
         slug: campaigns.slug,
         isActive: campaigns.isActive,
         mailchimpCampaignId: campaigns.mailchimpCampaignId,
+        notificationEmails: sql<string[]>`coalesce(
+          (select array_agg(r.email order by lower(r.email))
+           from ${campaignNotificationRecipients} r
+           where r.campaign_id = ${campaigns.id}),
+          array[]::text[]
+        )`,
         // isActive: false = they've left; their campaign still gives them leads until it's handed on
         owner: {
           id: owner.id,

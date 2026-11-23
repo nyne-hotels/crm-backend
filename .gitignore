@@ -2,6 +2,7 @@ node_modules
 dist
 coverage
 .env
+*.log
 *.tsbuildinfo
 
 # Guest data spreadsheets (real contact PII) - keep out of git

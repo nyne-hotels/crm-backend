@@ -5,6 +5,10 @@ import { SLUG_LENGTH } from './campaign-rules.js';
 const trimmed = z.string().trim();
 const name = trimmed.min(1, 'Enter a name').max(80);
 const id = z.number().int().positive();
+const notificationEmails = z
+  .array(z.email('Enter a valid notification email').trim().toLowerCase())
+  .max(50, 'Use 50 notification emails or fewer')
+  .transform((emails) => [...new Set(emails)]);
 
 // ---------- in the CRM ----------
 // The slug is made from the name; renaming keeps it, so sent links still work.
@@ -25,7 +29,7 @@ export const mailchimpId = trimmed.toLowerCase().regex(/^[a-z0-9]{1,20}$/, 'Choo
 // leads to someone else, link its Mailchimp email (null unlinks), or close /
 // reopen with isActive
 export const updateCampaignSchema = z
-  .object({ name, slug, ownerId: id, isActive: z.boolean(), mailchimpCampaignId: mailchimpId.nullable() })
+  .object({ name, slug, ownerId: id, isActive: z.boolean(), mailchimpCampaignId: mailchimpId.nullable(), notificationEmails })
   .partial();
 export type UpdateCampaign = z.infer<typeof updateCampaignSchema>;
 

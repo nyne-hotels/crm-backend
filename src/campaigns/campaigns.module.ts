@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MailchimpModule } from '../mailchimp/mailchimp.module.js';
 import { CampaignFormService } from './campaign-form.service.js';
+import { CampaignLeadNotificationsService } from './campaign-lead-notifications.service.js';
 import { CampaignPeopleService } from './campaign-people.service.js';
 import { CampaignReportService } from './campaign-report.service.js';
 import { CampaignSyncService } from './campaign-sync.service.js';
@@ -20,6 +21,7 @@ import { TurnstileVerifier } from './turnstile.js';
   providers: [
     CampaignsService,
     CampaignFormService,
+    CampaignLeadNotificationsService,
     CampaignReportService,
     CampaignSyncService,
     CampaignPeopleService,

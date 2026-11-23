@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, index, integer, jsonb, pgTable, text, uniqueIndex } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { notDeleted } from './_helpers.js';
 import { auditColumns, id, staffUsers } from './core.js';
 
@@ -77,5 +77,23 @@ export const campaigns = pgTable(
     uniqueIndex('campaigns_name_uq').on(sql`lower(${t.name})`).where(notDeleted(t.deletedAt)),
     uniqueIndex('campaigns_slug_uq').on(t.slug),
     check('campaigns_slug_check', sql`${t.slug} ~ '^[a-z0-9]+(-[a-z0-9]+)*$'`),
+  ],
+);
+
+// The internal addresses notified when this campaign's public form is sent.
+// Empty means notifications are disabled. Each address receives its own email.
+export const campaignNotificationRecipients = pgTable(
+  'campaign_notification_recipients',
+  {
+    id: id(),
+    campaignId: bigint('campaign_id', { mode: 'number' })
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('campaign_notification_recipients_email_uq').on(t.campaignId, sql`lower(${t.email})`),
+    index('campaign_notification_recipients_campaign_idx').on(t.campaignId),
   ],
 );

@@ -5,6 +5,7 @@ import { recordConsentChoices } from '../consent/consent-writer.js';
 import { InjectDb, type Database } from '../db/drizzle.module.js';
 import {
   campaigns,
+  campaignNotificationRecipients,
   consents,
   contactMethods,
   contacts,
@@ -12,6 +13,7 @@ import {
   leads,
   notes,
   OPEN_LEAD_STATUSES,
+  staffUsers,
 } from '../db/schema/index.js';
 import { withStaff, type Transaction } from '../db/with-staff.js';
 import { formatPhone, matchKey } from '../guests/guest-rules.js';
@@ -19,6 +21,7 @@ import { insertGuest } from '../guests/guests.service.js';
 import { logStatusChanges } from '../leads/lead-writer.js';
 import { HOTEL_TIME_ZONE, hotelToday } from '../stays/stay-rules.js';
 import { formNote, OPT_IN_WORDING, optInEvidence, optInOutcome } from './campaign-rules.js';
+import { CampaignLeadNotificationsService } from './campaign-lead-notifications.service.js';
 import type { CampaignResponse } from './campaigns.schemas.js';
 import { TurnstileVerifier } from './turnstile.js';
 
@@ -45,6 +48,7 @@ export class CampaignFormService {
   constructor(
     @InjectDb() private readonly db: Database,
     private readonly turnstile: TurnstileVerifier,
+    private readonly notifications: CampaignLeadNotificationsService,
   ) {}
 
   async get(slug: string) {
@@ -68,7 +72,8 @@ export class CampaignFormService {
     }
 
     // NULL staff: the guest sent it, so the audit columns say System
-    await withStaff(this.db, null, async (tx) => {
+    const submittedAt = new Date();
+    const notification = await withStaff(this.db, null, async (tx) => {
       // the same person sending twice at once (a double click) is added once
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`campaign-form:${input.email}`}))`);
       const found = await findPerson(tx, input.email, phone);
@@ -149,15 +154,44 @@ export class CampaignFormService {
         optIn,
         optedOutOn: optIn === 'opted_out' && person.givenAt ? dayFormat.format(person.givenAt) : null,
       });
-      await tx.insert(notes).values({ leadId, contactId, body });
+      const [note] = await tx.insert(notes).values({ leadId, contactId, body }).returning({ id: notes.id });
+      return {
+        noteId: note.id,
+        leadId,
+        campaignId: campaign.id,
+        repeat: !!open,
+        campaignName: campaign.name,
+        ownerName: campaign.ownerName,
+        firstName: input.firstName,
+        lastName: input.lastName ?? null,
+        email: input.email,
+        phone,
+        comments: input.comments ?? null,
+        optIn,
+        recipients: campaign.notificationEmails,
+        submittedAt,
+      };
     });
+    await this.notifications.send(notification);
     return { ok: true };
   }
 
   // Deleted campaigns are gone from the form too.
   private async find(slug: string) {
     const [campaign] = await this.db
-      .select({ id: campaigns.id, name: campaigns.name, isActive: campaigns.isActive, ownerId: campaigns.ownerId })
+      .select({
+        id: campaigns.id,
+        name: campaigns.name,
+        isActive: campaigns.isActive,
+        ownerId: campaigns.ownerId,
+        ownerName: sql<string>`(select concat_ws(' ', u.first_name, u.last_name) from ${staffUsers} u where u.id = ${campaigns.ownerId})`,
+        notificationEmails: sql<string[]>`coalesce(
+          (select array_agg(r.email order by lower(r.email))
+           from ${campaignNotificationRecipients} r
+           where r.campaign_id = ${campaigns.id}),
+          array[]::text[]
+        )`,
+      })
       .from(campaigns)
       .where(and(eq(campaigns.slug, slug), isNull(campaigns.deletedAt)));
     if (!campaign) throw new NotFoundException('Campaign not found');
