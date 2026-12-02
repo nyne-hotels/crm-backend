@@ -27,9 +27,11 @@ const quoteHasCurrency = (v: { quotedValue?: number | null; currency?: string | 
   v.quotedValue == null || !!v.currency;
 
 // ---------- the request ----------
-// 'campaign' is set only by a campaign's public form, with the campaign.
+// Source 'campaign' comes with the campaign (campaignId), and only then.
+// A campaign's public form sets it too; those leads keep their campaign.
 const requestFields = {
-  source: z.enum(LEAD_SOURCES).exclude(['campaign'], 'Choose where the lead came from'),
+  source: z.enum(LEAD_SOURCES, 'Choose where the lead came from'),
+  campaignId: id.nullish(),
   propertyId: trimmed.max(10).transform((v) => v || null).nullish(), // no hotel yet
   checkIn: date.nullish(),
   checkOut: date.nullish(),
@@ -51,6 +53,7 @@ export const createLeadSchema = z
     note: trimmed.max(5000).transform((v) => v || null).nullish(),
   })
   .refine((v) => !!v.contactId !== !!v.newPerson, { path: ['contactId'], message: 'Choose a person or add a new one' })
+  .refine((v) => v.source !== 'campaign' || !!v.campaignId, { path: ['campaignId'], message: 'Choose the campaign' })
   .refine(datesInOrder, { path: ['checkOut'], message: 'Check-out cannot be before check-in' });
 export type CreateLead = z.infer<typeof createLeadSchema>;
 

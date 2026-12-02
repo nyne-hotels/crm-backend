@@ -148,6 +148,8 @@ export class LeadsService {
             and m.kind = 'phone' and m.is_primary and m.deleted_at is null)`,
         },
         occasionId: leads.occasionId,
+        // sent through a campaign's public form (no one added it): it keeps its campaign
+        fromForm: sql<boolean>`(${leads.source} = 'campaign' and ${leads.createdBy} is null)`,
         created: createdInfo(leads),
         lastUpdated: lastUpdated(leads),
       })
@@ -210,11 +212,14 @@ export class LeadsService {
         : await this.assertPerson(tx, input.contactId!);
       const ownerId = input.ownerId ?? staff.id;
       await this.assertOwner(tx, ownerId);
+      const campaignId = input.source === 'campaign' ? input.campaignId! : null;
+      if (campaignId) await this.assertCampaign(tx, campaignId);
       const [row] = await tx
         .insert(leads)
         .values({
           contactId,
           source: input.source,
+          campaignId,
           propertyId: input.propertyId,
           checkIn: input.checkIn,
           checkOut: input.checkOut,
@@ -243,8 +248,16 @@ export class LeadsService {
     if (quotedValue !== undefined) changes.quotedValue = quotedValue?.toFixed(2) ?? null;
 
     // checked against the saved lead, since only some fields may be sent
-    if (current.source === 'campaign' && input.source) {
-      throw new BadRequestException('This lead came from a campaign form, so its source stays Campaign');
+    // The source and campaign go together: Campaign needs one, other sources none.
+    const source = input.source ?? current.source;
+    const campaignId = source === 'campaign' ? (input.campaignId ?? current.campaign?.id ?? null) : null;
+    if (current.fromForm && (source !== 'campaign' || campaignId !== current.campaign?.id)) {
+      throw new BadRequestException("This lead came from a campaign's form, so it keeps its campaign");
+    }
+    if (source === 'campaign' && !campaignId) throw new BadRequestException('Choose the campaign');
+    if (input.source !== undefined || input.campaignId !== undefined) {
+      if (campaignId === (current.campaign?.id ?? null)) delete changes.campaignId;
+      else changes.campaignId = campaignId;
     }
     const checkIn = input.checkIn !== undefined ? input.checkIn : current.checkIn;
     const checkOut = input.checkOut !== undefined ? input.checkOut : current.checkOut;
@@ -262,6 +275,7 @@ export class LeadsService {
 
     await withActingStaff(this.db, async (tx) => {
       if (input.ownerId && input.ownerId !== current.owner?.id) await this.assertOwner(tx, input.ownerId);
+      if (changes.campaignId) await this.assertCampaign(tx, changes.campaignId);
       await tx.update(leads).set(changes).where(eq(leads.id, id));
       if (next) await logStatusChanges(tx, [{ leadId: id, from: current.status, to: next }]);
     });
@@ -483,6 +497,15 @@ export class LeadsService {
         ),
       );
     if (!row) throw new BadRequestException('Choose an active admin or management user as the owner');
+  }
+
+  // A closed campaign is allowed: an enquiry can come in after it ends.
+  private async assertCampaign(tx: Transaction, campaignId: number) {
+    const [row] = await tx
+      .select({ id: campaigns.id })
+      .from(campaigns)
+      .where(and(eq(campaigns.id, campaignId), isNull(campaigns.deletedAt)));
+    if (!row) throw new BadRequestException('Choose a campaign');
   }
 
   // The stay must be the person's own, and not already another lead's booking.
