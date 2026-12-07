@@ -22,6 +22,8 @@ const guestFields = {
   market: z.enum(MARKETS).optional(), // left out: follows the country
   designation: optionalText, // job title
   vipReason: optionalText,
+  // postal address, several lines
+  address: trimmed.max(500, 'Keep the address to 500 characters or fewer').transform((v) => v || null).nullish(),
   companyId: z.number().int().positive().nullish(), // the travel agent or company they work for (Module 7)
 };
 

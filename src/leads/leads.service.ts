@@ -18,6 +18,7 @@ import {
   properties,
   staffUsers,
   stays,
+  vouchers,
 } from '../db/schema/index.js';
 import { withActingStaff, type Transaction } from '../db/with-staff.js';
 import { searchTerms } from '../guests/guest-rules.js';
@@ -377,8 +378,12 @@ export class LeadsService {
       id: leads.id,
       status: leads.status,
       source: leads.source,
-      campaign: sql<{ id: number; name: string } | null>`(select json_build_object('id', c.id, 'name', c.name)
-        from ${campaigns} c where c.id = ${leads.campaignId})`,
+      campaign: sql<{ id: number; name: string; formKind: 'enquiry' | 'voucher' } | null>`(select json_build_object(
+        'id', c.id, 'name', c.name, 'formKind', c.form_kind) from ${campaigns} c where c.id = ${leads.campaignId})`,
+      // gift vouchers started on this lead, for the Voucher tag and its button
+      vouchers: sql<{ id: number; status: string; code: string | null }[]>`coalesce((select json_agg(json_build_object(
+        'id', v.id, 'status', v.status, 'code', v.code) order by v.id) from ${vouchers} v
+        where v.lead_id = ${leads.id} and v.deleted_at is null), '[]'::json)`,
       contactId: leads.contactId,
       firstName: contacts.firstName,
       lastName: contacts.lastName,

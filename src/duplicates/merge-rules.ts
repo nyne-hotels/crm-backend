@@ -44,6 +44,7 @@ export interface FillableFields {
   companyId: number | null;
   designation: string | null;
   vipReason: string | null;
+  address?: string | null;
 }
 
 const FILLABLE: [keyof FillableFields, string][] = [
@@ -51,6 +52,7 @@ const FILLABLE: [keyof FillableFields, string][] = [
   ['companyId', 'company'],
   ['designation', 'job title'],
   ['vipReason', 'VIP reason'],
+  ['address', 'address'],
 ];
 
 export function filledFields(before: FillableFields, after: FillableFields): string[] {

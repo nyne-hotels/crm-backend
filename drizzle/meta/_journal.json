@@ -190,6 +190,20 @@
       "when": 1795422054854,
       "tag": "0026_round_makkari",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796635956885,
+      "tag": "0027_vouchers",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796635958114,
+      "tag": "0028_voucher_rules",
+      "breakpoints": true
     }
   ]
 }

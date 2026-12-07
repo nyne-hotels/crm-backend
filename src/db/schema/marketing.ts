@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
-import { notDeleted } from './_helpers.js';
+import { notDeleted, oneOf } from './_helpers.js';
 import { auditColumns, id, staffUsers } from './core.js';
 
 // =====================================================================
@@ -57,6 +57,10 @@ export const marketingExports = pgTable(
 //     mailchimp_campaign_id: the campaign's email in Mailchimp (one email per
 //     campaign), whose report the CRM shows. One CRM campaign per email.
 // =====================================================================
+// Which public form the campaign has: the enquiry form, or the gift voucher
+// form whose leads each start a draft voucher (see vouchers.ts).
+export const CAMPAIGN_FORM_KINDS = ['enquiry', 'voucher'] as const;
+
 export const campaigns = pgTable(
   'campaigns',
   {
@@ -69,9 +73,11 @@ export const campaigns = pgTable(
       .references(() => staffUsers.id),
     isActive: boolean('is_active').notNull().default(true),
     mailchimpCampaignId: text('mailchimp_campaign_id'), // e.g. 'd610b94234'; NULL = not linked yet
+    formKind: text('form_kind', { enum: CAMPAIGN_FORM_KINDS }).notNull().default('enquiry'),
     ...auditColumns(),
   },
   (t) => [
+    check('campaigns_form_kind_check', oneOf(t.formKind, CAMPAIGN_FORM_KINDS)),
     uniqueIndex('campaigns_mailchimp_uq').on(t.mailchimpCampaignId).where(notDeleted(t.deletedAt)),
     check('campaigns_mailchimp_check', sql`${t.mailchimpCampaignId} ~ '^[a-z0-9]{1,20}$'`),
     uniqueIndex('campaigns_name_uq').on(sql`lower(${t.name})`).where(notDeleted(t.deletedAt)),

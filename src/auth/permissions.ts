@@ -16,6 +16,7 @@ export const AREAS = [
   'employees', // the employee list and what guests said about named employees (Module 8)
   'marketingExport',
   'campaigns', // campaigns and their public forms, whose responses become leads
+  'vouchers', // gift vouchers: issuing, emailing, redeeming and cancelling them
   'mergeGuests',
   'settings',
 ] as const;

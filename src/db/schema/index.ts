@@ -12,4 +12,5 @@ export * from './data-issues.js';
 export * from './imports.js';
 export * from './marketing.js';
 export * from './mailchimp.js';
+export * from './vouchers.js';
 export * from './views.js';

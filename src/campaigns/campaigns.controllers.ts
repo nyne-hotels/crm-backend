@@ -12,6 +12,8 @@ import {
   peopleQuerySchema,
   reportQuerySchema,
   updateCampaignSchema,
+  voucherResponseSchema,
+  type VoucherResponse,
   type CampaignResponse,
   type CreateCampaign,
   type PeopleQuery,
@@ -126,5 +128,16 @@ export class PublicCampaignsController {
     @Ip() ip: string,
   ) {
     return this.form.submit(slug, body, ip);
+  }
+
+  // a voucher campaign's form
+  @Post(':slug/voucher-enquiries')
+  @HttpCode(201)
+  submitVoucher(
+    @Param('slug', new ZodValidationPipe(campaignSlugSchema)) slug: string,
+    @Body(new ZodValidationPipe(voucherResponseSchema)) body: VoucherResponse,
+    @Ip() ip: string,
+  ) {
+    return this.form.submitVoucher(slug, body, ip);
   }
 }

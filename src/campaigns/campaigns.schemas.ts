@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CAMPAIGN_FORM_KINDS, GIFT_FOR, GIFT_OCCASIONS } from '../db/schema/index.js';
 import { emailValue } from '../guests/guests.schemas.js';
 import { SLUG_LENGTH } from './campaign-rules.js';
 
@@ -12,7 +13,9 @@ const notificationEmails = z
 
 // ---------- in the CRM ----------
 // The slug is made from the name; renaming keeps it, so sent links still work.
-export const createCampaignSchema = z.object({ name, ownerId: id });
+// formKind: the enquiry form, or the gift voucher form (see CampaignFormService).
+const formKind = z.enum(CAMPAIGN_FORM_KINDS);
+export const createCampaignSchema = z.object({ name, ownerId: id, formKind: formKind.default('enquiry') });
 export type CreateCampaign = z.infer<typeof createCampaignSchema>;
 
 // the form's address, /<slug>, when someone types it in
@@ -29,7 +32,7 @@ export const mailchimpId = trimmed.toLowerCase().regex(/^[a-z0-9]{1,20}$/, 'Choo
 // leads to someone else, link its Mailchimp email (null unlinks), or close /
 // reopen with isActive
 export const updateCampaignSchema = z
-  .object({ name, slug, ownerId: id, isActive: z.boolean(), mailchimpCampaignId: mailchimpId.nullable(), notificationEmails })
+  .object({ name, slug, ownerId: id, isActive: z.boolean(), mailchimpCampaignId: mailchimpId.nullable(), notificationEmails, formKind })
   .partial();
 export type UpdateCampaign = z.infer<typeof updateCampaignSchema>;
 
@@ -64,3 +67,29 @@ export const campaignResponseSchema = z.object({
   turnstileToken: z.string().max(2048).optional(),
 });
 export type CampaignResponse = z.infer<typeof campaignResponseSchema>;
+
+// What a guest sends from a voucher campaign's form (the "Nyne Cash Vouchers"
+// page): a full name, a phone with its country code, and optionally an email,
+// who the gift is for, the occasion and roughly how much. No opt-in box: the
+// details are only used to answer the enquiry.
+export const voucherResponseSchema = z.object({
+  fullName: trimmed.min(1, 'Enter your full name').max(200),
+  phone: trimmed.min(1, 'Enter your contact number').max(40),
+  email: z
+    .string()
+    .trim()
+    .transform((v) => v || null)
+    .pipe(emailValue.nullable())
+    .nullish(),
+  giftFor: z.enum(GIFT_FOR).nullish(),
+  occasion: z.enum(GIFT_OCCASIONS).nullish(),
+  intendedValue: z
+    .number('Enter the amount in numbers')
+    .int('Enter a whole amount in LKR')
+    .min(1, 'Enter an amount above zero')
+    .max(100_000_000, 'Enter a smaller amount')
+    .nullish(),
+  website: z.string().max(200).optional(),
+  turnstileToken: z.string().max(2048).optional(),
+});
+export type VoucherResponse = z.infer<typeof voucherResponseSchema>;

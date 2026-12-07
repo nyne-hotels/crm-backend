@@ -346,6 +346,7 @@ export class DuplicatesService {
         companyId: contacts.companyId,
         designation: contacts.designation,
         vipReason: contacts.vipReason,
+        address: contacts.address,
       })
       .from(contacts)
       .where(eq(contacts.id, id));

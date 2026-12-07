@@ -66,6 +66,8 @@ export const contacts = pgTable(
     }),
     designation: text('designation'),
     vipReason: text('vip_reason'), // why they are VIP / industry
+    // postal address, several lines as typed; for posting a gift voucher
+    address: text('address'),
     // how they came to be in the CRM (see ADDED_VIA), and from which import or campaign
     addedVia: text('added_via', { enum: ADDED_VIA }).notNull(),
     addedViaBookingImportId: bigint('added_via_booking_import_id', { mode: 'number' }).references(() => bookingImports.id),

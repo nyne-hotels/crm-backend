@@ -67,6 +67,7 @@ export class CampaignsService {
           name: input.name,
           slug: uniqueSlug(base, taken.map((t) => t.slug)),
           ownerId: input.ownerId,
+          formKind: input.formKind,
         })
         .returning({ id: campaigns.id });
       return row.id;
@@ -127,6 +128,7 @@ export class CampaignsService {
         name: campaigns.name,
         slug: campaigns.slug,
         isActive: campaigns.isActive,
+        formKind: campaigns.formKind,
         mailchimpCampaignId: campaigns.mailchimpCampaignId,
         notificationEmails: sql<string[]>`coalesce(
           (select array_agg(r.email order by lower(r.email))

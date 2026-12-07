@@ -14,6 +14,7 @@ import {
   notes,
   OPEN_LEAD_STATUSES,
   staffUsers,
+  vouchers,
 } from '../db/schema/index.js';
 import { withStaff, type Transaction } from '../db/with-staff.js';
 import { formatPhone, matchKey } from '../guests/guest-rules.js';
@@ -22,7 +23,9 @@ import { logStatusChanges } from '../leads/lead-writer.js';
 import { HOTEL_TIME_ZONE, hotelToday } from '../stays/stay-rules.js';
 import { formNote, OPT_IN_WORDING, optInEvidence, optInOutcome } from './campaign-rules.js';
 import { CampaignLeadNotificationsService } from './campaign-lead-notifications.service.js';
-import type { CampaignResponse } from './campaigns.schemas.js';
+import type { CampaignResponse, VoucherResponse } from './campaigns.schemas.js';
+import { splitName } from '../stays/imports/booking-import-rules.js';
+import { formatAmount, GIFT_FOR_LABELS, OCCASION_LABELS, voucherFormNote } from '../vouchers/voucher-rules.js';
 import { TurnstileVerifier } from './turnstile.js';
 
 const phoneDigits = sql`regexp_replace(${contactMethods.value}, '[^0-9]', '', 'g')`;
@@ -53,12 +56,13 @@ export class CampaignFormService {
 
   async get(slug: string) {
     const campaign = await this.find(slug);
-    return { name: campaign.name, isOpen: campaign.isActive, optInWording: OPT_IN_WORDING };
+    return { name: campaign.name, isOpen: campaign.isActive, kind: campaign.formKind, optInWording: OPT_IN_WORDING };
   }
 
   async submit(slug: string, input: CampaignResponse, ip: string) {
     const campaign = await this.find(slug);
     if (!campaign.isActive) throw new GoneException('This campaign has ended');
+    if (campaign.formKind !== 'enquiry') throw new BadRequestException('Use this campaign’s gift voucher form');
     // the hidden field: only a bot fills it in. It's told all went well, so it doesn't try again.
     if (input.website) return { ok: true };
     if (!this.throttle.allow(ip)) {
@@ -112,39 +116,10 @@ export class CampaignFormService {
         ]);
       }
 
-      // ---- the lead: one open lead per person per campaign ----
-      const [open] = await tx
-        .select({ id: leads.id })
-        .from(leads)
-        .where(
-          and(
-            eq(leads.contactId, contactId),
-            eq(leads.campaignId, campaign.id),
-            inArray(leads.status, [...OPEN_LEAD_STATUSES]),
-            isNull(leads.deletedAt),
-          ),
-        )
-        .orderBy(asc(leads.id))
-        .limit(1);
-      let leadId = open?.id;
-      if (!leadId) {
-        const [lead] = await tx
-          .insert(leads)
-          .values({
-            contactId,
-            source: 'campaign',
-            campaignId: campaign.id,
-            ownerId: campaign.ownerId,
-            followUpOn: hotelToday(),
-            status: 'new',
-          })
-          .returning({ id: leads.id });
-        leadId = lead.id;
-        await logStatusChanges(tx, [{ leadId, from: null, to: 'new' }]);
-      }
+      const { leadId, repeat } = await openLeadFor(tx, contactId, campaign);
       const body = formNote({
         campaignName: campaign.name,
-        again: !!open,
+        again: repeat,
         matchedBy,
         firstName: input.firstName,
         lastName: input.lastName ?? null,
@@ -159,15 +134,111 @@ export class CampaignFormService {
         noteId: note.id,
         leadId,
         campaignId: campaign.id,
-        repeat: !!open,
+        repeat,
+        voucher: false,
         campaignName: campaign.name,
         ownerName: campaign.ownerName,
         firstName: input.firstName,
         lastName: input.lastName ?? null,
-        email: input.email,
+        details: [
+          ['Email', input.email],
+          ['Phone', phone || 'Not provided'],
+          ['Comments', input.comments || 'None'],
+          ['Marketing email choice', optIn.replaceAll('_', ' ')],
+        ] as [string, string][],
+        recipients: campaign.notificationEmails,
+        submittedAt,
+      };
+    });
+    await this.notifications.send(notification);
+    return { ok: true };
+  }
+
+  // ---------------------------------------------------------------------
+  // A voucher campaign's form ("Nyne Cash Vouchers"): someone who wants to
+  // buy a gift voucher. As with the enquiry form, the person is found or
+  // added as a lead, and the lead goes to the campaign's owner. Each new lead
+  // also starts a draft voucher (see vouchers.ts) with what they told the
+  // form; staff phone them for the recipient and payment, then issue it.
+  // A second form while the lead is open only adds a note.
+  // ---------------------------------------------------------------------
+  async submitVoucher(slug: string, input: VoucherResponse, ip: string) {
+    const campaign = await this.find(slug);
+    if (!campaign.isActive) throw new GoneException('This campaign has ended');
+    if (campaign.formKind !== 'voucher') throw new BadRequestException('Use this campaign’s enquiry form');
+    if (input.website) return { ok: true };
+    if (!this.throttle.allow(ip)) {
+      throw new HttpException('Too many forms sent from here. Try again in a few minutes.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    await this.turnstile.verify(input.turnstileToken, ip);
+    // the form starts the number at +94; a local number without it is Sri Lankan
+    const phone = formatPhone(input.phone, 'LK');
+    if (!phone) {
+      throw new BadRequestException('phone: Enter your contact number with its country code, e.g. +94 77 123 4567');
+    }
+    const email = input.email ?? null;
+    const { firstName, lastName } = splitName(input.fullName);
+
+    const submittedAt = new Date();
+    const notification = await withStaff(this.db, null, async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`campaign-form:${email ?? phone}`}))`);
+      const found = await findPerson(tx, email, phone);
+      const contactId =
+        found?.id ??
+        (await insertGuest(
+          tx,
+          {
+            firstName: firstName ?? input.fullName,
+            lastName,
+            contactType: 'lead',
+            countryCode: await countryOfPhone(tx, phone),
+            email: email ? { value: email, isShared: false } : null,
+            phone: { value: phone, isShared: false },
+          },
+          { via: 'campaign_form', campaignId: campaign.id },
+        ));
+      const matchedBy = found?.matchedBy ?? 'new';
+
+      const { leadId, repeat } = await openLeadFor(tx, contactId, campaign);
+      if (!repeat) {
+        await tx.insert(vouchers).values({
+          leadId,
+          campaignId: campaign.id,
+          purchaserContactId: contactId,
+          giftFor: input.giftFor ?? null,
+          occasion: input.occasion ?? null,
+          intendedValue: input.intendedValue ? String(input.intendedValue) : null,
+        });
+      }
+      const body = voucherFormNote({
+        campaignName: campaign.name,
+        again: repeat,
+        matchedBy,
+        fullName: input.fullName,
         phone,
-        comments: input.comments ?? null,
-        optIn,
+        email,
+        giftFor: input.giftFor ?? null,
+        occasion: input.occasion ?? null,
+        intendedValue: input.intendedValue ?? null,
+      });
+      const [note] = await tx.insert(notes).values({ leadId, contactId, body }).returning({ id: notes.id });
+      return {
+        noteId: note.id,
+        leadId,
+        campaignId: campaign.id,
+        repeat,
+        voucher: true,
+        campaignName: campaign.name,
+        ownerName: campaign.ownerName,
+        firstName: firstName ?? input.fullName,
+        lastName,
+        details: [
+          ['Phone', phone],
+          ['Email', email ?? 'Not provided'],
+          ['Gift for', input.giftFor ? GIFT_FOR_LABELS[input.giftFor] : 'Not said'],
+          ['Occasion', input.occasion ? OCCASION_LABELS[input.occasion] : 'Not said'],
+          ['Intended value', input.intendedValue ? formatAmount(input.intendedValue) : 'Not said'],
+        ] as [string, string][],
         recipients: campaign.notificationEmails,
         submittedAt,
       };
@@ -183,6 +254,7 @@ export class CampaignFormService {
         id: campaigns.id,
         name: campaigns.name,
         isActive: campaigns.isActive,
+        formKind: campaigns.formKind,
         ownerId: campaigns.ownerId,
         ownerName: sql<string>`(select concat_ws(' ', u.first_name, u.last_name) from ${staffUsers} u where u.id = ${campaigns.ownerId})`,
         notificationEmails: sql<string[]>`coalesce(
@@ -201,9 +273,11 @@ export class CampaignFormService {
 
 // The oldest guest with this personal email, or failing that this phone.
 // Shared addresses (an agent's office, a family email) never match.
-async function findPerson(tx: Transaction, email: string, phone: string | null) {
+async function findPerson(tx: Transaction, email: string | null, phone: string | null) {
   const lookups = [
-    { matchedBy: 'email' as const, where: and(eq(contactMethods.kind, 'email'), eq(sql`lower(${contactMethods.value})`, matchKey('email', email))) },
+    ...(email
+      ? [{ matchedBy: 'email' as const, where: and(eq(contactMethods.kind, 'email'), eq(sql`lower(${contactMethods.value})`, matchKey('email', email))) }]
+      : []),
     ...(phone
       ? [{ matchedBy: 'phone' as const, where: and(eq(contactMethods.kind, 'phone'), eq(phoneDigits, matchKey('phone', phone))) }]
       : []),
@@ -219,6 +293,38 @@ async function findPerson(tx: Transaction, email: string, phone: string | null) 
     if (row) return { id: row.id, matchedBy };
   }
   return null;
+}
+
+// The person's open lead for this campaign, or a new one for the campaign's
+// owner, due for follow-up today: one open lead per person per campaign.
+async function openLeadFor(tx: Transaction, contactId: number, campaign: { id: number; ownerId: number }) {
+  const [open] = await tx
+    .select({ id: leads.id })
+    .from(leads)
+    .where(
+      and(
+        eq(leads.contactId, contactId),
+        eq(leads.campaignId, campaign.id),
+        inArray(leads.status, [...OPEN_LEAD_STATUSES]),
+        isNull(leads.deletedAt),
+      ),
+    )
+    .orderBy(asc(leads.id))
+    .limit(1);
+  if (open) return { leadId: open.id, repeat: true };
+  const [lead] = await tx
+    .insert(leads)
+    .values({
+      contactId,
+      source: 'campaign',
+      campaignId: campaign.id,
+      ownerId: campaign.ownerId,
+      followUpOn: hotelToday(),
+      status: 'new',
+    })
+    .returning({ id: leads.id });
+  await logStatusChanges(tx, [{ leadId: lead.id, from: null, to: 'new' }]);
+  return { leadId: lead.id, repeat: false };
 }
 
 // A new person's country, from their phone's country code, so the market

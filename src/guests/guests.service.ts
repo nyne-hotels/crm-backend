@@ -211,6 +211,7 @@ export class GuestsService {
         companyName: companies.name,
         designation: contacts.designation,
         vipReason: contacts.vipReason,
+        address: contacts.address,
         status: contacts.status,
         // how they came to be in the CRM, and from which import or campaign
         addedVia: contacts.addedVia,
@@ -402,6 +403,7 @@ export async function insertGuest(
       countryCode: input.countryCode,
       designation: input.designation,
       vipReason: input.vipReason,
+      address: input.address,
       companyId: input.companyId,
       addedVia: origin.via,
       addedViaCampaignId: 'campaignId' in origin ? origin.campaignId : null,
@@ -422,7 +424,8 @@ export async function insertGuest(
       isWhatsapp: phone.isWhatsapp ?? null,
     });
   }
-  await tx.insert(contactMethods).values(methods);
+  // a voucher's recipient may have only a postal address
+  if (methods.length) await tx.insert(contactMethods).values(methods);
   await tx.insert(consents).values(CONSENT_CHANNELS.map((channel) => ({ contactId: row.id, channel })));
   return row.id;
 }
