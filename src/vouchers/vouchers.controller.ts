@@ -54,7 +54,7 @@ export class VouchersController {
   @Post()
   @RequireAccess('vouchers', 'edit')
   create(@Body(new ZodValidationPipe(createVoucherSchema)) body: CreateVoucher) {
-    return this.vouchers.createForLead(body.leadId);
+    return this.vouchers.create(body);
   }
 
   @Patch(':id')

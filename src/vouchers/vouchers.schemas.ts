@@ -22,15 +22,12 @@ export const listVouchersSchema = z.object({
 });
 export type ListVouchers = z.infer<typeof listVouchersSchema>;
 
-// ---------- a new draft, for a lead staff added ----------
-export const createVoucherSchema = z.object({ leadId: id });
-export type CreateVoucher = z.infer<typeof createVoucherSchema>;
-
-// A recipient added from the voucher page. A voucher may be posted, so an
-// address is enough on its own; an email or a phone does too.
-const newRecipientSchema = z
+// A person added from the voucher pages: a recipient, or the purchaser of a
+// voucher added by hand. A voucher may be posted, so an address is enough on
+// its own; an email or a phone does too.
+const newPersonSchema = z
   .object({
-    firstName: trimmed.min(1, 'Enter the recipient’s first name').max(100),
+    firstName: trimmed.min(1, 'Enter their first name').max(100),
     lastName: optionalText(100, 'Keep the last name to 100 characters or fewer'),
     email: emailValue.nullish(),
     phone: z
@@ -43,9 +40,22 @@ const newRecipientSchema = z
   })
   .refine((v) => v.email || v.phone || v.address, {
     path: ['email'],
-    message: 'Enter an email, a phone or a postal address for the recipient',
+    message: 'Enter an email, a phone or a postal address',
   });
-export type NewRecipient = z.infer<typeof newRecipientSchema>;
+export type NewPerson = z.infer<typeof newPersonSchema>;
+
+// ---------- a new draft ----------
+// On a lead (its person is the purchaser), or added by hand with no lead or
+// campaign: for someone who phones or walks in. The purchaser is picked
+// (purchaserContactId) or added (newPurchaser, who becomes a contact).
+export const createVoucherSchema = z
+  .object({ leadId: id, purchaserContactId: id, newPurchaser: newPersonSchema })
+  .partial()
+  .refine((v) => [v.leadId, v.purchaserContactId, v.newPurchaser].filter(Boolean).length === 1, {
+    path: ['purchaserContactId'],
+    message: 'Choose who is buying the voucher',
+  });
+export type CreateVoucher = z.infer<typeof createVoucherSchema>;
 
 // ---------- the draft's details ----------
 // The recipient is picked (recipientContactId) or added on the same form
@@ -55,7 +65,7 @@ export const updateVoucherSchema = z
   .object({
     purchaserContactId: id,
     recipientContactId: id.nullable(),
-    newRecipient: newRecipientSchema,
+    newRecipient: newPersonSchema,
     giftFor: z.enum(GIFT_FOR).nullable(),
     occasion: z.enum(GIFT_OCCASIONS).nullable(),
     amount: z

@@ -21,7 +21,7 @@ import { formatPhone, matchKey } from '../guests/guest-rules.js';
 import { insertGuest } from '../guests/guests.service.js';
 import { logStatusChanges } from '../leads/lead-writer.js';
 import { HOTEL_TIME_ZONE, hotelToday } from '../stays/stay-rules.js';
-import { formNote, OPT_IN_WORDING, optInEvidence, optInOutcome } from './campaign-rules.js';
+import { formNote, OPT_IN_WORDING, optInEvidence, optInOutcome, type OptInOutcome } from './campaign-rules.js';
 import { CampaignLeadNotificationsService } from './campaign-lead-notifications.service.js';
 import type { CampaignResponse, VoucherResponse } from './campaigns.schemas.js';
 import { splitName } from '../stays/imports/booking-import-rules.js';
@@ -30,6 +30,36 @@ import { TurnstileVerifier } from './turnstile.js';
 
 const phoneDigits = sql`regexp_replace(${contactMethods.value}, '[^0-9]', '', 'g')`;
 const dayFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: HOTEL_TIME_ZONE });
+
+// The opt-in box, on either form: a tick opts in only someone who hasn't
+// decided (see optInOutcome()); anything else is left for staff, in the note.
+async function applyOptIn(
+  tx: Transaction,
+  contactId: number,
+  ticked: boolean,
+  matchedBy: 'new' | 'email' | 'phone',
+  campaignName: string,
+): Promise<{ optIn: OptInOutcome; optedOutOn: string | null }> {
+  const [person] = await tx
+    .select({ status: contacts.status, email: consents.status, givenAt: consents.givenAt })
+    .from(contacts)
+    .leftJoin(consents, and(eq(consents.contactId, contacts.id), eq(consents.channel, 'email'), isNull(consents.deletedAt)))
+    .where(eq(contacts.id, contactId));
+  const optIn = optInOutcome(ticked, person.email, person.status === 'do_not_contact', matchedBy);
+  if (optIn === 'opted_in') {
+    await recordConsentChoices(tx, [
+      {
+        contactId,
+        channel: 'email',
+        status: 'opted_in',
+        source: 'campaign_form',
+        evidence: optInEvidence(campaignName),
+        givenAt: new Date(),
+      },
+    ]);
+  }
+  return { optIn, optedOutOn: optIn === 'opted_out' && person.givenAt ? dayFormat.format(person.givenAt) : null };
+}
 
 // ---------------------------------------------------------------------
 // The public side of a campaign: the form in campaigns/ reads the campaign
@@ -92,29 +122,8 @@ export class CampaignFormService {
           phone: phone ? { value: phone, isShared: false } : null,
         }, { via: 'campaign_form', campaignId: campaign.id }));
 
-      // ---- the opt-in box ----
-      const [person] = await tx
-        .select({ status: contacts.status, email: consents.status, givenAt: consents.givenAt })
-        .from(contacts)
-        .leftJoin(
-          consents,
-          and(eq(consents.contactId, contacts.id), eq(consents.channel, 'email'), isNull(consents.deletedAt)),
-        )
-        .where(eq(contacts.id, contactId));
       const matchedBy = found?.matchedBy ?? 'new';
-      const optIn = optInOutcome(input.optIn, person.email, person.status === 'do_not_contact', matchedBy);
-      if (optIn === 'opted_in') {
-        await recordConsentChoices(tx, [
-          {
-            contactId,
-            channel: 'email',
-            status: 'opted_in',
-            source: 'campaign_form',
-            evidence: optInEvidence(campaign.name),
-            givenAt: new Date(),
-          },
-        ]);
-      }
+      const { optIn, optedOutOn } = await applyOptIn(tx, contactId, input.optIn, matchedBy, campaign.name);
 
       const { leadId, repeat } = await openLeadFor(tx, contactId, campaign);
       const body = formNote({
@@ -127,7 +136,7 @@ export class CampaignFormService {
         phone,
         comments: input.comments ?? null,
         optIn,
-        optedOutOn: optIn === 'opted_out' && person.givenAt ? dayFormat.format(person.givenAt) : null,
+        optedOutOn,
       });
       const [note] = await tx.insert(notes).values({ leadId, contactId, body }).returning({ id: notes.id });
       return {
@@ -198,6 +207,7 @@ export class CampaignFormService {
           { via: 'campaign_form', campaignId: campaign.id },
         ));
       const matchedBy = found?.matchedBy ?? 'new';
+      const { optIn, optedOutOn } = await applyOptIn(tx, contactId, input.optIn, matchedBy, campaign.name);
 
       const { leadId, repeat } = await openLeadFor(tx, contactId, campaign);
       if (!repeat) {
@@ -220,6 +230,8 @@ export class CampaignFormService {
         giftFor: input.giftFor ?? null,
         occasion: input.occasion ?? null,
         intendedValue: input.intendedValue ?? null,
+        optIn,
+        optedOutOn,
       });
       const [note] = await tx.insert(notes).values({ leadId, contactId, body }).returning({ id: notes.id });
       return {
@@ -238,6 +250,7 @@ export class CampaignFormService {
           ['Gift for', input.giftFor ? GIFT_FOR_LABELS[input.giftFor] : 'Not said'],
           ['Occasion', input.occasion ? OCCASION_LABELS[input.occasion] : 'Not said'],
           ['Intended value', input.intendedValue ? formatAmount(input.intendedValue) : 'Not said'],
+          ['Marketing email choice', optIn.replaceAll('_', ' ')],
         ] as [string, string][],
         recipients: campaign.notificationEmails,
         submittedAt,

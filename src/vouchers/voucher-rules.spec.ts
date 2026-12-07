@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { voucherResponseSchema } from '../campaigns/campaigns.schemas.js';
 import {
   canMoveVoucher,
   CODE_ALPHABET,
@@ -106,6 +107,8 @@ describe('voucherFormNote', () => {
         giftFor: 'partner',
         occasion: null,
         intendedValue: 25000,
+        optIn: 'not_ticked',
+        optedOutOn: null,
       }),
     ).toBe(
       [
@@ -115,7 +118,43 @@ describe('voucherFormNote', () => {
         'Gift for: Partner or spouse',
         'Occasion: Not said',
         'Intended value: LKR 25,000',
+        "Didn't tick the marketing email opt-in.",
       ].join('\n'),
     );
+  });
+
+  it('says what happened to the opt-in', () => {
+    const note = voucherFormNote({
+      campaignName: 'Nyne Cash Vouchers',
+      again: true,
+      matchedBy: 'email',
+      fullName: 'Jane Perera',
+      phone: '+94 77 123 4567',
+      email: 'jane@example.com',
+      giftFor: null,
+      occasion: null,
+      intendedValue: null,
+      optIn: 'opted_out',
+      optedOutOn: '12 Mar 2026',
+    });
+    expect(note).toContain('Email: jane@example.com');
+    expect(note.split('\n').at(-1)).toBe(
+      'Ticked the marketing email opt-in, but opted out on 12 Mar 2026. Check with them before changing it.',
+    );
+  });
+});
+
+describe('voucherResponseSchema', () => {
+  const form = { fullName: 'Jane Perera', phone: '+94 77 123 4567' };
+
+  it('leaves the opt-in unticked unless sent', () => {
+    expect(voucherResponseSchema.parse(form).optIn).toBe(false);
+  });
+
+  it('needs an email to opt in', () => {
+    const result = voucherResponseSchema.safeParse({ ...form, email: '', optIn: true });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]).toMatchObject({ path: ['email'], message: 'Enter your email to get our offers by email' });
+    expect(voucherResponseSchema.safeParse({ ...form, email: 'jane@example.com', optIn: true }).success).toBe(true);
   });
 });

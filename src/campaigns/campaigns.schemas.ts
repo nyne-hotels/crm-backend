@@ -70,26 +70,32 @@ export type CampaignResponse = z.infer<typeof campaignResponseSchema>;
 
 // What a guest sends from a voucher campaign's form (the "Nyne Cash Vouchers"
 // page): a full name, a phone with its country code, and optionally an email,
-// who the gift is for, the occasion and roughly how much. No opt-in box: the
-// details are only used to answer the enquiry.
-export const voucherResponseSchema = z.object({
-  fullName: trimmed.min(1, 'Enter your full name').max(200),
-  phone: trimmed.min(1, 'Enter your contact number').max(40),
-  email: z
-    .string()
-    .trim()
-    .transform((v) => v || null)
-    .pipe(emailValue.nullable())
-    .nullish(),
-  giftFor: z.enum(GIFT_FOR).nullish(),
-  occasion: z.enum(GIFT_OCCASIONS).nullish(),
-  intendedValue: z
-    .number('Enter the amount in numbers')
-    .int('Enter a whole amount in LKR')
-    .min(1, 'Enter an amount above zero')
-    .max(100_000_000, 'Enter a smaller amount')
-    .nullish(),
-  website: z.string().max(200).optional(),
-  turnstileToken: z.string().max(2048).optional(),
-});
+// who the gift is for, the occasion and roughly how much, and the same
+// marketing email opt-in as the enquiry form (which needs the email).
+export const voucherResponseSchema = z
+  .object({
+    fullName: trimmed.min(1, 'Enter your full name').max(200),
+    phone: trimmed.min(1, 'Enter your contact number').max(40),
+    email: z
+      .string()
+      .trim()
+      .transform((v) => v || null)
+      .pipe(emailValue.nullable())
+      .nullish(),
+    giftFor: z.enum(GIFT_FOR).nullish(),
+    occasion: z.enum(GIFT_OCCASIONS).nullish(),
+    intendedValue: z
+      .number('Enter the amount in numbers')
+      .int('Enter a whole amount in LKR')
+      .min(1, 'Enter an amount above zero')
+      .max(100_000_000, 'Enter a smaller amount')
+      .nullish(),
+    optIn: z.boolean().default(false),
+    website: z.string().max(200).optional(),
+    turnstileToken: z.string().max(2048).optional(),
+  })
+  .refine((v) => !v.optIn || v.email, {
+    path: ['email'],
+    message: 'Enter your email to get our offers by email',
+  });
 export type VoucherResponse = z.infer<typeof voucherResponseSchema>;

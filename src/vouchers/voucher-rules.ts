@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import type { GIFT_FOR, GIFT_OCCASIONS, VOUCHER_PAYMENT_METHODS, VOUCHER_STATUSES } from '../db/schema/index.js';
+import { optInLine, type OptInOutcome } from '../campaigns/campaign-rules.js';
 
 export type VoucherStatus = (typeof VOUCHER_STATUSES)[number];
 export type GiftFor = (typeof GIFT_FOR)[number];
@@ -122,6 +123,8 @@ export interface VoucherFormNote {
   giftFor: GiftFor | null;
   occasion: GiftOccasion | null;
   intendedValue: number | null;
+  optIn: OptInOutcome;
+  optedOutOn: string | null; // '12 Mar 2026', when optIn is 'opted_out'
 }
 
 export function voucherFormNote(n: VoucherFormNote): string {
@@ -135,5 +138,6 @@ export function voucherFormNote(n: VoucherFormNote): string {
     `Intended value: ${n.intendedValue ? formatAmount(n.intendedValue) : 'Not said'}`,
     ...(n.matchedBy === 'phone' && n.email ? ['Matched by phone: this email isn’t on their record.'] : []),
     ...(n.matchedBy === 'email' ? ['Matched by email.'] : []),
+    optInLine(n.optIn, n.optedOutOn),
   ].join('\n');
 }

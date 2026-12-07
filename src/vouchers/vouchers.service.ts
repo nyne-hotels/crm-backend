@@ -24,8 +24,10 @@ import {
 import {
   VOUCHER_PAGE_SIZE,
   type CancelVoucher,
+  type CreateVoucher,
   type EmailVoucher,
   type ListVouchers,
+  type NewPerson,
   type RedeemVoucher,
   type UpdateVoucher,
 } from './vouchers.schemas.js';
@@ -85,9 +87,10 @@ const asNumber = (column: PgColumn) => sql<number | null>`${column}::float8`;
 // ---------------------------------------------------------------------
 // Vouchers → the list, and each voucher's page. A voucher campaign's form
 // starts a draft (CampaignFormService.submitVoucher()); staff can start one
-// on any lead too. A draft is filled in, then issued: that gives it its
-// code, and from then on what's printed is fixed. Issuing, emailing,
-// redeeming and cancelling each add a note to the lead, for its timeline.
+// on any lead too, or add one by hand with no lead. A draft is filled in,
+// then issued: that gives it its code, and from then on what's printed is
+// fixed. Issuing, emailing, redeeming and cancelling each add a note to the
+// lead (or, with no lead, to the purchaser), for its timeline.
 // ---------------------------------------------------------------------
 @Injectable()
 export class VouchersService {
@@ -288,9 +291,23 @@ export class VouchersService {
       .orderBy(desc(vouchers.createdAt), desc(vouchers.id));
   }
 
-  // ---------- a new draft on a lead ----------
-  // The lead's person is the purchaser; the lead's campaign comes with it.
-  async createForLead(leadId: number) {
+  // ---------- a new draft ----------
+  async create(input: CreateVoucher) {
+    if (input.leadId) return this.createForLead(input.leadId);
+    // by hand: no lead or campaign, just the purchaser
+    const id = await withActingStaff(this.db, async (tx) => {
+      const purchaserContactId = input.newPurchaser
+        ? await insertPerson(tx, input.newPurchaser)
+        : input.purchaserContactId!;
+      await assertContact(tx, purchaserContactId);
+      const [row] = await tx.insert(vouchers).values({ purchaserContactId }).returning({ id: vouchers.id });
+      return row.id;
+    });
+    return this.get(id);
+  }
+
+  // On a lead: the lead's person is the purchaser; the lead's campaign comes with it.
+  private async createForLead(leadId: number) {
     const id = await withActingStaff(this.db, async (tx) => {
       const [lead] = await tx
         .select({ id: leads.id, contactId: leads.contactId, campaignId: leads.campaignId })
@@ -320,23 +337,7 @@ export class VouchersService {
     if (amount !== undefined) changes.amount = amount === null ? null : amount.toFixed(2);
     if (!Object.keys(changes).length && !newRecipient) return current;
     await withActingStaff(this.db, async (tx) => {
-      if (newRecipient) {
-        changes.recipientContactId = await insertGuest(
-          tx,
-          {
-            firstName: newRecipient.firstName,
-            lastName: newRecipient.lastName ?? null,
-            contactType: 'lead',
-            countryCode: null,
-            address: newRecipient.address ?? null,
-            email: newRecipient.email ? { value: newRecipient.email, isShared: false } : null,
-            phone: newRecipient.phone
-              ? { value: newRecipient.phone.value, country: newRecipient.phone.country ?? 'LK', isShared: false }
-              : null,
-          },
-          { via: 'crm' },
-        );
-      }
+      if (newRecipient) changes.recipientContactId = await insertPerson(tx, newRecipient);
       for (const contactId of [changes.purchaserContactId, changes.recipientContactId]) {
         if (contactId) await assertContact(tx, contactId);
       }
@@ -522,11 +523,30 @@ export class VouchersService {
     return this.get(id);
   }
 
-  // A note on the voucher's lead, so its timeline tells the story.
+  // A note on the voucher's lead, so its timeline tells the story; a voucher
+  // added by hand has no lead, so the note goes on the purchaser.
   private async leadNote(tx: Transaction, v: { leadId: number | null; purchaser: VoucherPerson | null }, body: string) {
-    if (!v.leadId || !v.purchaser) return;
+    if (!v.purchaser) return;
     await tx.insert(notes).values({ leadId: v.leadId, contactId: v.purchaser.id, body });
   }
+}
+
+// A purchaser or recipient added on the voucher pages becomes a contact of
+// type lead. A phone without a picked country is read as Sri Lankan.
+function insertPerson(tx: Transaction, person: NewPerson) {
+  return insertGuest(
+    tx,
+    {
+      firstName: person.firstName,
+      lastName: person.lastName ?? null,
+      contactType: 'lead',
+      countryCode: null,
+      address: person.address ?? null,
+      email: person.email ? { value: person.email, isShared: false } : null,
+      phone: person.phone ? { value: person.phone.value, country: person.phone.country ?? 'LK', isShared: false } : null,
+    },
+    { via: 'crm' },
+  );
 }
 
 async function assertContact(tx: Transaction, contactId: number) {

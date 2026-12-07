@@ -82,18 +82,21 @@ export interface FormNote {
   optedOutOn: string | null; // '12 Mar 2026', when optIn is 'opted_out'
 }
 
-const OPT_IN_LINES: Record<OptInOutcome, (n: FormNote) => string> = {
+// The opt-in's line in a lead's note, from either campaign form.
+// optedOutOn: '12 Mar 2026', when the outcome is 'opted_out'.
+const OPT_IN_LINES: Record<OptInOutcome, (optedOutOn: string | null) => string> = {
   not_ticked: () => "Didn't tick the marketing email opt-in.",
   opted_in: () => 'Opted in to marketing emails.',
   already_opted_in: () => 'Ticked the marketing email opt-in (already opted in).',
-  opted_out: (n) =>
-    `Ticked the marketing email opt-in, but opted out${n.optedOutOn ? ` on ${n.optedOutOn}` : ''}. ` +
+  opted_out: (optedOutOn) =>
+    `Ticked the marketing email opt-in, but opted out${optedOutOn ? ` on ${optedOutOn}` : ''}. ` +
     'Check with them before changing it.',
   do_not_contact: () => 'Ticked the marketing email opt-in, but is marked do not contact. Left as it is.',
   phone_match: () =>
     'Ticked the marketing email opt-in. Not recorded, since only the phone matched: ' +
     'add the email and record the opt-in if this is them.',
 };
+export const optInLine = (outcome: OptInOutcome, optedOutOn: string | null) => OPT_IN_LINES[outcome](optedOutOn);
 
 export function formNote(n: FormNote): string {
   const name = [n.firstName, n.lastName].filter(Boolean).join(' ');
@@ -104,7 +107,7 @@ export function formNote(n: FormNote): string {
     ...(n.phone ? [`Phone: ${n.phone}`] : []),
     ...(n.comments ? [`Comments: ${n.comments}`] : []),
     ...(n.matchedBy === 'phone' ? ['Matched by phone: this email isn’t on their record.'] : []),
-    OPT_IN_LINES[n.optIn](n),
+    optInLine(n.optIn, n.optedOutOn),
   ];
   return lines.join('\n');
 }
