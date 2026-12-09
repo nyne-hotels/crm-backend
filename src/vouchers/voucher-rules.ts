@@ -63,9 +63,18 @@ export const PAYMENT_LABELS: Record<PaymentMethod, string> = {
 
 // 'LKR 25,000' (cents only when there are some: 'LKR 25,000.50')
 export function formatAmount(amount: string | number, currency = 'LKR'): string {
+  return `${currency} ${amountDigits(amount)}`;
+}
+
+// As the voucher prints it: '25,000 LKR'.
+export function printedAmount(amount: string | number, currency = 'LKR'): string {
+  return `${amountDigits(amount)} ${currency}`;
+}
+
+function amountDigits(amount: string | number): string {
   const value = Number(amount);
   const cents = Math.round(value * 100) % 100 !== 0;
-  return `${currency} ${value.toLocaleString('en-US', { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: 2 })}`;
+  return value.toLocaleString('en-US', { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: 2 });
 }
 
 // ---------------------------------------------------------------------

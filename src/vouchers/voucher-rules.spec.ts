@@ -5,6 +5,7 @@ import {
   CODE_ALPHABET,
   codeFromSearch,
   formatAmount,
+  printedAmount,
   missingMessage,
   missingToIssue,
   newVoucherCode,
@@ -47,6 +48,7 @@ describe('formatAmount', () => {
     expect(formatAmount('25000.00')).toBe('LKR 25,000');
     expect(formatAmount(10000)).toBe('LKR 10,000');
     expect(formatAmount('25000.5')).toBe('LKR 25,000.50');
+    expect(printedAmount('25000.00')).toBe('25,000 LKR'); // as on the voucher
   });
 });
 
