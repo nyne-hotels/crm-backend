@@ -4,7 +4,7 @@ import { degrees, PDFDocument, rgb, type PDFFont, type PDFPage, type RGB } from 
 
 // ---------------------------------------------------------------------
 // The voucher as a PDF, for email, download and print: two pages, 8 × 5⅓ in.
-//  1. The front: the "Gift voucher" artwork (dark stone), as designed (assets/voucher-front.pdf).
+//  1. The front: the "Gift voucher" artwork, as designed (assets/voucher-front.pdf).
 //  2. The reverse: To / From, the message, the voucher number, expiry and
 //     value, laid out as in the design ("02 · Reverse"), in Gelasio (an open
 //     font that matches Georgia, which the design uses; licence in assets/).
