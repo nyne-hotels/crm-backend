@@ -204,6 +204,13 @@
       "when": 1796635958114,
       "tag": "0028_voucher_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797239713282,
+      "tag": "0029_mailchimp_push",
+      "breakpoints": true
     }
   ]
 }

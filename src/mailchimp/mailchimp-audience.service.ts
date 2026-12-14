@@ -1,10 +1,11 @@
 import { Injectable, Logger, NotFoundException, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { timingSafeEqual } from 'node:crypto';
-import { desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { chunks } from '../common/sql.js';
 import { optOutEmails, markEmailsBounced } from '../consent/email-changes.js';
 import { InjectDb, type Database } from '../db/drizzle.module.js';
-import { consents, contacts, mailchimpAudienceEvents, mailchimpAudienceSyncs } from '../db/schema/index.js';
+import { consents, contacts, mailchimpAudienceEvents, mailchimpAudienceSyncs, mailchimpPushes } from '../db/schema/index.js';
 import { withStaff, type Transaction } from '../db/with-staff.js';
 import { isQuietHour, SYNC_TICK_MS } from '../campaigns/mailchimp-sync-rules.js';
 import { MailchimpClient, MailchimpError } from './mailchimp.client.js';
@@ -17,6 +18,7 @@ import {
   type McMembers,
   type McWebhook,
 } from './mailchimp-audience-rules.js';
+import { OWN_UNSUBSCRIBE_SLACK_MS } from './mailchimp-push-rules.js';
 
 const PAGE = 1000;
 const MIN_SECRET = 24;
@@ -141,6 +143,7 @@ export class MailchimpAudienceService implements OnModuleInit, OnModuleDestroy {
 
   // Applies events not heard of before; returns how many were new.
   private async apply(tx: Transaction, events: AudienceEvent[], via: 'webhook' | 'check') {
+    events = await this.notOwnUnsubscribes(tx, events);
     if (!events.length) return 0;
     const fresh = await tx
       .insert(mailchimpAudienceEvents)
@@ -184,6 +187,25 @@ export class MailchimpAudienceService implements OnModuleInit, OnModuleDestroy {
       }
     }
     return fresh.length;
+  }
+
+  // Unsubscribes the email list push made itself, for guests who opted out in
+  // the CRM (mailchimp-push.service.ts): they're the CRM's own news, not Mailchimp's.
+  private async notOwnUnsubscribes(tx: Transaction, events: AudienceEvent[]) {
+    const emails = [...new Set(events.filter((e) => e.kind === 'unsubscribe').map((e) => e.email))];
+    if (!emails.length) return events;
+    const own = new Map<string, Date>();
+    for (const part of chunks(emails)) {
+      const rows = await tx
+        .select({ email: mailchimpPushes.email, at: mailchimpPushes.pushedAt })
+        .from(mailchimpPushes)
+        .where(and(inArray(mailchimpPushes.email, part), eq(mailchimpPushes.action, 'unsubscribed'), eq(mailchimpPushes.onList, false)));
+      for (const r of rows) own.set(r.email, r.at);
+    }
+    return events.filter((e) => {
+      const at = e.kind === 'unsubscribe' ? own.get(e.email) : undefined;
+      return !at || e.at.getTime() < at.getTime() - OWN_UNSUBSCRIBE_SLACK_MS;
+    });
   }
 
   // ---------- the webhook ----------

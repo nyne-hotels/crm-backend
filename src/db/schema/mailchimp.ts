@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, index, integer, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { oneOf } from './_helpers.js';
 import { createdColumns, id } from './core.js';
 import { contacts } from './contacts.js';
@@ -127,4 +127,47 @@ export const mailchimpAudienceSyncs = pgTable('mailchimp_audience_syncs', {
   lastError: text('last_error'),
   lastErrorAt: timestamp('last_error_at', { withTimezone: true }),
   lastWebhookAt: timestamp('last_webhook_at', { withTimezone: true }), // so the page can say the webhook works
+  // the email list pushed to Mailchimp (MailchimpPushService): its last run, and the last failure
+  pushedAt: timestamp('pushed_at', { withTimezone: true }),
+  pushError: text('push_error'),
+  pushErrorAt: timestamp('push_error_at', { withTimezone: true }),
 });
+
+// =====================================================================
+// 32. MAILCHIMP PUSHES – the CRM's email list, kept in step in the Mailchimp
+//     audience (MailchimpPushService). One row per address the CRM has
+//     pushed or checked there.
+//     on_list: on marketing_email_list when last pushed, so subscribed in
+//       Mailchimp by the CRM (unless Mailchimp has them unsubscribed or
+//       cleaned: those are never subscribed again from here).
+//     fields_hash: the name and birthday last sent; a change sends them again.
+//     action: what the CRM last did there. 'unsubscribed' (they opted out in
+//       the CRM) and 'archived' (off the list for another reason) are the
+//       CRM's own, so only those are subscribed again if they come back.
+//     mailchimp_status: Mailchimp's answer ('subscribed', 'unsubscribed',
+//       'cleaned', 'archived' …), or 'absent' when it doesn't have them.
+//     error: Mailchimp refused the last push; tried again in a week, or as
+//       soon as their details change.
+// =====================================================================
+export const MAILCHIMP_PUSH_ACTIONS = ['subscribed', 'updated', 'unsubscribed', 'archived', 'checked'] as const;
+
+export const mailchimpPushes = pgTable(
+  'mailchimp_pushes',
+  {
+    listId: text('list_id').notNull(),
+    email: text('email').notNull(), // lower case
+    contactId: bigint('contact_id', { mode: 'number' }).references(() => contacts.id, { onDelete: 'set null' }),
+    onList: boolean('on_list').notNull(),
+    fieldsHash: text('fields_hash'),
+    action: text('action', { enum: MAILCHIMP_PUSH_ACTIONS }),
+    mailchimpStatus: text('mailchimp_status'),
+    pushedAt: timestamp('pushed_at', { withTimezone: true }).notNull().defaultNow(),
+    error: text('error'),
+    errorAt: timestamp('error_at', { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.listId, t.email] }),
+    check('mailchimp_pushes_action_check', oneOf(t.action, MAILCHIMP_PUSH_ACTIONS)),
+    index('mailchimp_pushes_contact_idx').on(t.contactId),
+  ],
+);

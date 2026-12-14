@@ -2,7 +2,8 @@ import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 // ---------------------------------------------------------------------
-// Mailchimp's Marketing API (https://<dc>.api.mailchimp.com/3.0), read only.
+// Mailchimp's Marketing API (https://<dc>.api.mailchimp.com/3.0). Reports and
+// the sync only read; the email list push (send) also writes audience members.
 // The key is MAILCHIMP_API_KEY in the API's .env; its end ("…-us3") names the
 // data centre. Keys stop working a year after they're made, so a rejected key
 // is reported as its own error (mailchimp_key_rejected) for the app to explain.
@@ -16,6 +17,7 @@ export type MailchimpProblem =
   | 'mailchimp_key_rejected' // expired, revoked or mistyped
   | 'mailchimp_not_found' // e.g. an email deleted in Mailchimp
   | 'mailchimp_busy' // too many requests
+  | 'mailchimp_audience_unclear' // several audiences, and MAILCHIMP_AUDIENCE_ID doesn't say which to push to
   | 'mailchimp_unavailable'; // can't be reached, or answered with an error
 
 const MESSAGES: Record<MailchimpProblem, string> = {
@@ -24,6 +26,8 @@ const MESSAGES: Record<MailchimpProblem, string> = {
     'Mailchimp didn’t accept the CRM’s API key. Keys expire a year after they’re created, so it has probably expired.',
   mailchimp_not_found: 'Mailchimp no longer has this email. It may have been deleted there.',
   mailchimp_busy: 'Mailchimp is busy. Try again in a minute.',
+  mailchimp_audience_unclear:
+    'The Mailchimp account has more than one audience. Set MAILCHIMP_AUDIENCE_ID in the API’s .env to the one to push the email list to.',
   mailchimp_unavailable: 'Couldn’t reach Mailchimp. Try again in a few minutes.',
 };
 
@@ -32,6 +36,7 @@ const STATUS: Record<MailchimpProblem, HttpStatus> = {
   mailchimp_key_rejected: HttpStatus.SERVICE_UNAVAILABLE,
   mailchimp_not_found: HttpStatus.NOT_FOUND,
   mailchimp_busy: HttpStatus.SERVICE_UNAVAILABLE,
+  mailchimp_audience_unclear: HttpStatus.SERVICE_UNAVAILABLE,
   mailchimp_unavailable: HttpStatus.SERVICE_UNAVAILABLE,
 };
 
@@ -56,6 +61,10 @@ export function dataCentreOf(key: string): string | null {
   return /-([a-z]{2,4}\d{1,3})$/.exec(key)?.[1] ?? null;
 }
 
+export type SendResult<T> =
+  | { ok: true; status: number; body: T }
+  | { ok: false; status: 400 | 404 | number; title: string; detail: string };
+
 const CACHE_MS = 5 * 60_000;
 const REFRESH_MIN_MS = 30_000; // a Refresh within 30 seconds of the last fetch reuses it
 const TIMEOUT_MS = 20_000;
@@ -72,7 +81,9 @@ export class MailchimpClient {
   constructor(config: ConfigService) {
     this.key = config.get<string>('MAILCHIMP_API_KEY')?.trim() || undefined;
     const dc = this.key && dataCentreOf(this.key);
-    this.baseUrl = dc ? `https://${dc}.api.mailchimp.com/3.0` : undefined;
+    // MAILCHIMP_API_URL: a stand-in Mailchimp, for testing the push without touching the real audience
+    const override = config.get<string>('MAILCHIMP_API_URL')?.trim().replace(/\/+$/, '');
+    this.baseUrl = override || (dc ? `https://${dc}.api.mailchimp.com/3.0` : undefined);
     if (!this.key) this.logger.warn('MAILCHIMP_API_KEY is not set: campaign reports are off');
     else if (!dc) this.logger.error('MAILCHIMP_API_KEY doesn’t end in a data centre (e.g. -us3), so Mailchimp can’t be called');
   }
@@ -104,6 +115,38 @@ export class MailchimpClient {
     const request = this.fetch<T>(url, path).finally(() => this.inFlight.delete(url));
     this.inFlight.set(url, request);
     return request;
+  }
+
+  // A change: PUT, PATCH or DELETE (or a GET that must not be kept). Answers
+  // about one member come back as they are: 404 (Mailchimp doesn't have them)
+  // and 400 (refused, with Mailchimp's reason) are the member's, not the
+  // connection's. The key, busy and unreachable still throw MailchimpError.
+  async send<T>(method: 'GET' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<SendResult<T>> {
+    if (!this.key) throw new MailchimpError('mailchimp_not_configured');
+    if (!this.baseUrl) throw new MailchimpError('mailchimp_key_rejected');
+    let res: Response;
+    try {
+      const auth = { Authorization: `Basic ${Buffer.from(`nyne-crm:${this.key}`).toString('base64')}` };
+      const init: RequestInit =
+        body === undefined
+          ? { method, headers: auth }
+          : { method, headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+      res = await fetch(`${this.baseUrl}${path}`, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    } catch (err) {
+      this.logger.error(`Mailchimp ${method} ${path}: ${err instanceof Error ? err.message : err}`);
+      throw new MailchimpError('mailchimp_unavailable');
+    }
+    if (res.ok) {
+      const text = await res.text();
+      return { ok: true, status: res.status, body: (text ? JSON.parse(text) : null) as T };
+    }
+    const error = (await res.json().catch(() => null)) as { title?: string; detail?: string } | null;
+    if (res.status === 400 || res.status === 404) {
+      return { ok: false, status: res.status, title: error?.title ?? '', detail: error?.detail ?? '' };
+    }
+    const problem = problemFor(res.status);
+    this.logger.error(`Mailchimp ${method} ${path} answered ${res.status}: ${error?.title ?? ''} ${error?.detail ?? ''}`.trim());
+    throw new MailchimpError(problem);
   }
 
   private async fetch<T>(url: string, path: string, keep = true): Promise<T> {

@@ -1,6 +1,7 @@
-import { Body, Controller, Get, HttpCode, NotFoundException, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, NotFoundException, Param, Post, ServiceUnavailableException } from '@nestjs/common';
 import { Public, RequireAccess } from '../auth/decorators.js';
 import { MailchimpAudienceService } from './mailchimp-audience.service.js';
+import { MailchimpPushService } from './mailchimp-push.service.js';
 import type { McWebhook } from './mailchimp-audience-rules.js';
 
 // Marketing → Unsubscribes & bounces: what Mailchimp has sent, and Check now.
@@ -27,6 +28,28 @@ export class MailchimpAudienceController {
   @RequireAccess('settings', 'edit')
   webhook() {
     return this.audience.webhookUrl();
+  }
+}
+
+// Marketing → Email list: the list pushed to Mailchimp by itself, and Sync now
+// (it changes the audience, so for those who may export the list).
+@Controller('marketing/mailchimp/push')
+@RequireAccess('marketingExport', 'view')
+export class MailchimpPushController {
+  constructor(private readonly push: MailchimpPushService) {}
+
+  @Get()
+  status() {
+    return this.push.status();
+  }
+
+  @Post()
+  @HttpCode(200)
+  @RequireAccess('marketingExport', 'edit')
+  async now() {
+    if (!this.push.enabled) throw new ServiceUnavailableException('Pushing the email list to Mailchimp is off on this server (MAILCHIMP_PUSH).');
+    const outcome = await this.push.push();
+    return { outcome, status: await this.push.status() };
   }
 }
 
