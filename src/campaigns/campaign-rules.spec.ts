@@ -26,6 +26,8 @@ describe('campaign slugs', () => {
     expect(uniqueSlug('halloween', [])).toBe('halloween');
     expect(uniqueSlug('halloween', ['halloween'])).toBe('halloween-2');
     expect(uniqueSlug('halloween', ['halloween', 'halloween-2'])).toBe('halloween-3');
+    // the site's own pages are never a campaign's
+    expect(uniqueSlug('voucher-terms', [])).toBe('voucher-terms-2');
   });
 });
 

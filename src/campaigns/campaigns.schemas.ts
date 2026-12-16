@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CAMPAIGN_FORM_KINDS, GIFT_FOR, GIFT_OCCASIONS } from '../db/schema/index.js';
 import { emailValue } from '../guests/guests.schemas.js';
-import { SLUG_LENGTH } from './campaign-rules.js';
+import { RESERVED_SLUGS, SLUG_LENGTH } from './campaign-rules.js';
 
 const trimmed = z.string().trim();
 const name = trimmed.min(1, 'Enter a name').max(80);
@@ -23,7 +23,8 @@ const slug = trimmed
   .toLowerCase()
   .min(1, 'Enter the link')
   .max(SLUG_LENGTH, `Keep the link to ${SLUG_LENGTH} characters or fewer`)
-  .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'Use only letters, numbers and single dashes, e.g. halloween-2026');
+  .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'Use only letters, numbers and single dashes, e.g. halloween-2026')
+  .refine((s) => !RESERVED_SLUGS.includes(s), 'That link is used by a page of the campaign site: choose another');
 
 // a Mailchimp campaign id, e.g. 'd610b94234'
 export const mailchimpId = trimmed.toLowerCase().regex(/^[a-z0-9]{1,20}$/, 'Choose a Mailchimp email');

@@ -8,6 +8,11 @@ import type { ConsentStatus } from '../consent/consent-rules.js';
 // ---------------------------------------------------------------------
 export const SLUG_LENGTH = 60;
 
+// Addresses on the campaign site that are pages of their own, not campaigns:
+// /voucher-terms is the gift vouchers' terms and conditions, linked from the
+// voucher email (campaigns/src/TermsPage.tsx). No campaign may take them.
+export const RESERVED_SLUGS: readonly string[] = ['voucher-terms'];
+
 export function slugFor(name: string): string {
   const slug = name
     .normalize('NFKD')
@@ -22,7 +27,7 @@ export function slugFor(name: string): string {
 // The slug, or the first of slug-2, slug-3 … not yet used. Slugs of closed
 // and deleted campaigns count, since their emails may still be in inboxes.
 export function uniqueSlug(base: string, taken: Iterable<string>): string {
-  const used = new Set(taken);
+  const used = new Set([...taken, ...RESERVED_SLUGS]);
   if (!used.has(base)) return base;
   for (let n = 2; ; n++) {
     const candidate = `${base}-${n}`;
