@@ -43,4 +43,10 @@ describe('role permissions', () => {
     expect(can('marketing', 'cancelVouchers', 'edit')).toBe(false);
     expect(can('management', 'vouchers', 'edit')).toBe(true);
   });
+
+  it('lets only admin redeem vouchers', () => {
+    expect(can('admin', 'redeemVouchers', 'edit')).toBe(true);
+    expect(can('management', 'redeemVouchers', 'edit')).toBe(false);
+    expect(can('marketing', 'redeemVouchers', 'edit')).toBe(false);
+  });
 });

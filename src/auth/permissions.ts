@@ -16,7 +16,8 @@ export const AREAS = [
   'employees', // the employee list and what guests said about named employees (Module 8)
   'marketingExport',
   'campaigns', // campaigns and their public forms, whose responses become leads
-  'vouchers', // gift vouchers: issuing, emailing and redeeming them
+  'vouchers', // gift vouchers: issuing and emailing them
+  'redeemVouchers', // marking a gift voucher redeemed, or undoing that: admin only
   'cancelVouchers', // cancelling a gift voucher (or a draft): admin only
   'mergeGuests',
   'settings',
@@ -31,7 +32,7 @@ const all = (access: Access): Permissions =>
 export const ROLE_PERMISSIONS: Record<StaffRole, Permissions> = {
   admin: all('edit'),
   // runs the hotels day to day: guests, stays, leads, feedback, merging, exports
-  management: { ...all('edit'), cancelVouchers: 'none', settings: 'none' },
+  management: { ...all('edit'), redeemVouchers: 'none', cancelVouchers: 'none', settings: 'none' },
   // reads everything guest-facing (campaigns too); changes only consent (but can't
   // clear do not contact), and exports the marketing list. Praise and criticism of named employees is
   // for management and admin only.
@@ -41,6 +42,7 @@ export const ROLE_PERMISSIONS: Record<StaffRole, Permissions> = {
     clearDoNotContact: 'none',
     employees: 'none',
     marketingExport: 'edit',
+    redeemVouchers: 'none',
     cancelVouchers: 'none',
     mergeGuests: 'none',
     settings: 'none',
