@@ -17,7 +17,8 @@ import {
 } from './vouchers.schemas.js';
 import { VouchersService } from './vouchers.service.js';
 
-// Vouchers. Every role sees them; admin and management issue, email, redeem and cancel them.
+// Vouchers. Every role sees them; admin and management issue, email and redeem
+// them; only admin cancels them (cancelVouchers).
 @Controller('vouchers')
 @RequireAccess('vouchers', 'view')
 export class VouchersController {
@@ -94,7 +95,7 @@ export class VouchersController {
 
   @Post(':id/cancel')
   @HttpCode(200)
-  @RequireAccess('vouchers', 'edit')
+  @RequireAccess('cancelVouchers', 'edit')
   cancel(@Param('id', ParseIntPipe) id: number, @Body(new ZodValidationPipe(cancelVoucherSchema)) body: CancelVoucher) {
     return this.vouchers.cancel(id, body);
   }
